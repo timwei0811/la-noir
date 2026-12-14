@@ -1123,7 +1123,8 @@ function doGet(e) {
     // 若要讓所有訪客無需手動設定、自動共用同一個 Google 試算表永久資料庫，
     // 請將你的 Apps Script 網址（結尾 /exec）貼在下方的引號內：
     // ==========================================
-    const DEFAULT_GAS_WEBHOOK_URL = "";
+    const DEFAULT_GAS_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbylN3dBQ2Cc0q32YNemXlK6qq50cnOuEojyd9h7URziC3EDfLhgpylZ15T7bZqm1wJn/exec";
+  
 
     function getGasWebhookUrl() {
       return (safeStore.get('la_noir_gas_webhook') || DEFAULT_GAS_WEBHOOK_URL || '').trim();
