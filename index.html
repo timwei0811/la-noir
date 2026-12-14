@@ -827,7 +827,7 @@
       <div class="section-bar">
         <div class="section-title-group">
           <h1>🌐 公開交換分享牆</h1>
-          <p>封面在交換前保持神秘，先試聽旋律，遇見對味的歌就發起交換。</p>
+          <p>徵求交換的曲目在交換前隱藏封面、歌名與歌手，先用耳朵試聽旋律，以一首私房歌互相交換並同時揭曉。</p>
         </div>
         <div class="filter-controls">
           <button class="pill-filter active" data-filter="all" onclick="setWallFilter('all', this)">全部</button>
@@ -927,8 +927,8 @@
         <div class="guide-step">
           <div class="step-num">3</div>
           <div>
-            <h4>盲盒試聽與應徵交換</h4>
-            <p>分享牆以「?」隱藏專輯封面，試聽喜歡後點擊「🤝 應徵交換」，完成即揭曉完整封面並存入音樂庫。</p>
+            <h4>盲盒試聽與互相交換</h4>
+            <p>交換前會隱藏專輯封面、歌名與歌手；先點擊試聽旋律，喜歡就按「🤝 應徵交換」送出你的私房歌，雙方同時獲得對方的曲目並揭曉資訊。</p>
           </div>
         </div>
       </div>
@@ -1020,15 +1020,16 @@
   <div id="revealModal" class="modal-backdrop">
     <div class="modal-card">
       <div class="modal-header">
-        <h2>✨ 盲盒交換成功 · 封面揭曉</h2>
+        <h2>✨ 互相交換成功 · 盲盒揭曉</h2>
         <button class="close-btn" onclick="closeRevealModal()">×</button>
       </div>
       <div class="reveal-showcase">
         <img id="revealCoverImg" class="reveal-cover" src="" alt="Album Cover" />
         <h3 id="revealSongTitle" style="font-size:1.15rem; margin-bottom:4px;"></h3>
         <p id="revealSongArtist" style="font-size:0.9rem; color:var(--text-secondary); margin-bottom:8px;"></p>
-        <div id="revealMetaBadges" class="tag-row" style="justify-content:center; margin-bottom:14px;"></div>
-        <p style="font-size:0.82rem; color:var(--accent); margin-bottom:16px;">✓ 已自動存入你的「🎧 我的音樂空間」</p>
+        <div id="revealMetaBadges" class="tag-row" style="justify-content:center; margin-bottom:12px;"></div>
+        <div id="revealMutualBox" style="font-size:0.82rem; color:var(--text-secondary); background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:10px; padding:10px 12px; margin-bottom:12px;"></div>
+        <p style="font-size:0.82rem; color:var(--accent); margin-bottom:16px;">✓ 雙方交換曲目皆已自動存入各自的「🎧 我的音樂空間」</p>
         <div style="display:flex; gap:10px; justify-content:center;">
           <button class="btn-primary" id="revealPlayBtn">▶ 立即試聽</button>
           <button class="btn-secondary" onclick="closeRevealModal()">完成</button>
@@ -1124,7 +1125,6 @@ function doGet(e) {
     // 請將你的 Apps Script 網址（結尾 /exec）貼在下方的引號內：
     // ==========================================
     const DEFAULT_GAS_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbylN3dBQ2Cc0q32YNemXlK6qq50cnOuEojyd9h7URziC3EDfLhgpylZ15T7bZqm1wJn/exec";
-  
 
     function getGasWebhookUrl() {
       return (safeStore.get('la_noir_gas_webhook') || DEFAULT_GAS_WEBHOOK_URL || '').trim();
@@ -2051,19 +2051,43 @@ function doGet(e) {
         const song = wish.song || {};
         const isSwap = wish.mode === 'swap';
         const isCompleted = wish.status === 'completed';
+        const isBlindLocked = isSwap && !isCompleted;
+        const isOwnWish = wish.ownerSpace && wish.ownerSpace === spaceCode;
         const sharerLabel = wish.nickname ? escapeHtml(wish.nickname) : '匿名旅人';
         const locLabel = wish.location ? ` · 📍 ${escapeHtml(wish.location)}` : '';
         const noteHtml = wish.note ? `<div class="note-text">「${escapeHtml(wish.note)}」</div>` : '';
+        const coverSrc = song.cover || buildVinylCoverDataUri(song.title);
+
+        const mediaHtml = isBlindLocked
+          ? `<div class="mystery-cover" title="完成互相交換後揭曉曲目與封面">
+               <span class="mystery-q">?</span>
+             </div>`
+          : `<img class="album-cover"
+                  src="${escapeHtml(coverSrc)}"
+                  data-thumb="${escapeHtml(song.thumb || '')}"
+                  data-title="${escapeHtml(song.title)}"
+                  alt="${escapeHtml(song.title)}"
+                  onerror="handleSafeCoverError(this)" />`;
+
+        const titleHtml = isBlindLocked
+          ? `<div class="song-title" style="color:var(--accent); letter-spacing:0.04em;">？？？ 神秘盲盒曲目</div>`
+          : `<div class="song-title" title="${escapeHtml(song.title)}">${escapeHtml(song.title)}</div>`;
+
+        const artistHtml = isBlindLocked
+          ? `<div class="song-artist">交換完成後揭曉曲名、歌手與封面</div>`
+          : `<div class="song-artist" title="${escapeHtml(song.artist)}">${escapeHtml(song.artist)}</div>`;
+
+        const exchangedInfoHtml = (isSwap && isCompleted && wish.offeredSong?.title)
+          ? `<div style="font-size:0.78rem; color:var(--accent); margin-top:2px;">⇄ 互相交換曲目：《${escapeHtml(wish.offeredSong.title)}》</div>`
+          : '';
 
         return `
           <div class="music-card">
             <div class="card-top">
-              <div class="mystery-cover" title="完成交換後揭曉專輯封面">
-                <span class="mystery-q">?</span>
-              </div>
+              ${mediaHtml}
               <div class="song-meta">
-                <div class="song-title" title="${escapeHtml(song.title)}">${escapeHtml(song.title)}</div>
-                <div class="song-artist" title="${escapeHtml(song.artist)}">${escapeHtml(song.artist)}</div>
+                ${titleHtml}
+                ${artistHtml}
                 <div class="tag-row">
                   <span class="tag">${escapeHtml(song.genre || '精選')}</span>
                   ${isSwap
@@ -2080,6 +2104,7 @@ function doGet(e) {
                 <span>${formatRelativeTime(wish.createdAt)}</span>
               </div>
               ${noteHtml}
+              ${exchangedInfoHtml}
             </div>
 
             <div class="card-actions">
@@ -2089,8 +2114,10 @@ function doGet(e) {
               ${!isSwap
                 ? `<span style="font-size:0.8rem; color:var(--text-muted);">純推薦試聽</span>`
                 : isCompleted
-                  ? `<span style="font-size:0.8rem; color:var(--accent); font-weight:600;">✓ 已完成交換</span>`
-                  : `<button class="btn-primary" data-wish-id="${escapeHtml(wish.id)}" onclick="openFulfillModal(this.dataset.wishId)">🤝 應徵交換</button>`
+                  ? `<span style="font-size:0.8rem; color:var(--accent); font-weight:600;">✓ 已完成互相交換</span>`
+                  : isOwnWish
+                    ? `<span style="font-size:0.8rem; color:var(--text-secondary);">🔒 你的盲盒（等待交換）</span>`
+                    : `<button class="btn-primary" data-wish-id="${escapeHtml(wish.id)}" onclick="openFulfillModal(this.dataset.wishId)">🤝 應徵交換</button>`
               }
             </div>
           </div>
@@ -2210,10 +2237,15 @@ function doGet(e) {
     function openFulfillModal(wishId) {
       const wish = publicWishes.find(w => w.id === wishId);
       if (!wish) return;
+      if (wish.ownerSpace && wish.ownerSpace === spaceCode) {
+        showToast('這是你自己發布的交換盲盒，請等待其他旅人應徵交換');
+        return;
+      }
       activeFulfillWishId = wishId;
 
+      const sharerName = wish.nickname ? `「${wish.nickname}」` : '神秘旅人';
       document.getElementById('fulfillTargetSummary').textContent =
-        `對方分享：《${wish.song.title}》— ${wish.song.artist}（徵求：${wish.wantedGenre || '不限曲風'}）`;
+        `${sharerName} 提供了一首【${wish.song?.genre || '精選'}】神秘曲目（徵求：${wish.wantedGenre || '不限曲風'}）。選出你的交換歌曲並確認後，雙方將同時獲得對方的歌並揭曉曲目與封面！`;
 
       const selectEl = document.getElementById('fulfillOfferSelect');
       const hintEl = document.getElementById('fulfillEmptyHint');
@@ -2252,6 +2284,7 @@ function doGet(e) {
 
       closeFulfillModal();
 
+      // 1. Add the poster's mystery song to responder's library
       const receivedEntry = {
         ...wish.song,
         source: '🤝 盲盒交換獲得',
@@ -2260,6 +2293,7 @@ function doGet(e) {
       addSongToLibrarySilent(receivedEntry);
       renderMySongs();
 
+      // 2. Broadcast mutual swap event (delivers offeredSong to original poster)
       await publishCloudEvent({
         action: 'SWAP_FULFILLED',
         senderSpace: spaceCode,
@@ -2268,6 +2302,7 @@ function doGet(e) {
         offeredSong: sanitizeSongForWire(offeredSong)
       });
 
+      // 3. Persist mutual exchange in Google Sheets for both sides permanently
       forwardToGoogleSheetsIfConfigured({
         action: '完成盲盒交換',
         spaceCode: spaceCode,
@@ -2278,13 +2313,37 @@ function doGet(e) {
         genre: wish.song.genre,
         mode: '🔄 進行交換',
         offeredSongTitle: offeredSong.title,
-        note: `以《${offeredSong.title}》換得`
+        note: `以《${offeredSong.title}》互相交換`
       });
 
-      openRevealModal(wish);
+      // Save received song to responder's Google Sheets space
+      forwardToGoogleSheetsIfConfigured({
+        action: '收藏歌曲',
+        spaceCode: spaceCode,
+        songId: wish.song.id,
+        title: wish.song.title,
+        artist: wish.song.artist,
+        genre: wish.song.genre,
+        previewUrl: wish.song.previewUrl || ''
+      });
+
+      // Save offered song to original poster's Google Sheets space
+      if (wish.ownerSpace) {
+        forwardToGoogleSheetsIfConfigured({
+          action: '收藏歌曲',
+          spaceCode: wish.ownerSpace,
+          songId: offeredSong.id,
+          title: offeredSong.title,
+          artist: offeredSong.artist,
+          genre: offeredSong.genre,
+          previewUrl: offeredSong.previewUrl || ''
+        });
+      }
+
+      openRevealModal(wish, offeredSong);
     }
 
-    function openRevealModal(wish) {
+    function openRevealModal(wish, offeredSong = null) {
       const song = wish.song;
       const coverImg = document.getElementById('revealCoverImg');
       coverImg.dataset.thumb = song.thumb || '';
@@ -2300,6 +2359,16 @@ function doGet(e) {
       if (wish.nickname) badges.push(`<span class="tag">👤 ${escapeHtml(wish.nickname)}</span>`);
       if (wish.location) badges.push(`<span class="tag">📍 ${escapeHtml(wish.location)}</span>`);
       document.getElementById('revealMetaBadges').innerHTML = badges.join('');
+
+      const mutualBox = document.getElementById('revealMutualBox');
+      if (mutualBox) {
+        if (offeredSong) {
+          mutualBox.style.display = 'block';
+          mutualBox.innerHTML = `⇄ 你送出的交換曲目：<strong>《${escapeHtml(offeredSong.title)}》— ${escapeHtml(offeredSong.artist)}</strong>（已同步送達對方音樂空間）`;
+        } else {
+          mutualBox.style.display = 'none';
+        }
+      }
 
       const playBtn = document.getElementById('revealPlayBtn');
       playBtn.onclick = () => togglePlaySong(song);
