@@ -719,6 +719,19 @@
       padding: 12px 0;
     }
 
+    .song-link {
+      text-decoration: none;
+    }
+
+    .song-link:hover {
+      text-decoration: underline;
+    }
+
+    #revealSongLinks .song-link {
+      font-size: 0.95rem;
+      padding: 7px 14px;
+    }
+
     #revealModal .modal-card {
       max-width: 640px;
       padding: 30px;
@@ -801,6 +814,94 @@
     }
 
     /* Toast */
+    /* 最近交換成功 */
+    .recent-swaps {
+      margin-bottom: 20px;
+      padding: 16px 18px;
+      background: var(--bg-card);
+      border: 1px solid var(--accent-border);
+      border-radius: 14px;
+    }
+
+    .recent-swaps h2 {
+      font-size: 1.05rem;
+      margin-bottom: 10px;
+    }
+
+    .recent-swaps ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+      gap: 8px 18px;
+    }
+
+    .recent-swaps li {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      padding: 8px 0;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 0.9rem;
+    }
+
+    .recent-swaps .swap-pair {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .recent-swaps .swap-arrow {
+      color: var(--accent);
+      font-weight: 700;
+      margin: 0 4px;
+    }
+
+    .recent-swaps .swap-time {
+      flex-shrink: 0;
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+    }
+
+    /* 試聽音量：固定在左下角，層級高於彈出視窗 */
+    .volume-control {
+      position: fixed;
+      left: 18px;
+      bottom: 18px;
+      z-index: 70;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--accent-border);
+      border-radius: 999px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    }
+
+    .volume-control button {
+      background: none;
+      border: none;
+      padding: 2px;
+      font-size: 1.1rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .volume-control input {
+      width: 110px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .volume-control span {
+      min-width: 38px;
+      font-size: 0.78rem;
+      text-align: right;
+      color: var(--text-secondary);
+    }
+
     .toast {
       position: fixed;
       bottom: 22px;
@@ -896,6 +997,8 @@
           <button class="btn-secondary" onclick="triggerExcelImport()">📥 匯入 Excel</button>
         </div>
       </div>
+
+      <div id="recentSwaps" class="recent-swaps" hidden></div>
 
       <div id="publicWallGrid" class="cards-grid"></div>
     </section>
@@ -1093,6 +1196,7 @@
         <h3 id="revealSongTitle" style="font-size:1.7rem; margin-bottom:6px;"></h3>
         <p id="revealSongArtist" style="font-size:0.9rem; color:var(--text-secondary); margin-bottom:8px;"></p>
         <div id="revealMetaBadges" class="tag-row" style="justify-content:center; margin-bottom:12px;"></div>
+        <div id="revealSongLinks" class="tag-row" style="justify-content:center; margin-bottom:14px;"></div>
         <div id="revealMutualBox" style="font-size:0.82rem; color:var(--text-secondary); background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:10px; padding:10px 12px; margin-bottom:12px;"></div>
         <p style="font-size:0.82rem; color:var(--accent); margin-bottom:16px;">✓ 雙方交換曲目皆已自動存入各自的「🎧 我的音樂空間」</p>
         <div style="display:flex; gap:10px; justify-content:center;">
@@ -1213,6 +1317,13 @@ function doGet(e) {
 
   <!-- Toast Notification -->
   <div id="toast" class="toast"></div>
+
+  <!-- Preview Volume -->
+  <div class="volume-control">
+    <button type="button" id="volumeMuteBtn" onclick="toggleMute()" aria-label="靜音／取消靜音" title="靜音／取消靜音">🔊</button>
+    <input type="range" id="volumeSlider" min="0" max="100" step="1" value="70" aria-label="試聽音量" oninput="setPreviewVolume(this.value)" />
+    <span id="volumeLabel">70%</span>
+  </div>
 
   <script>
     // ==========================================
@@ -1848,6 +1959,34 @@ function doGet(e) {
     // ==========================================
     // 6. Audio Preview (Real Preview + Ambient Synth Fallback)
     // ==========================================
+    let previewVolume = 70; // 0–100
+    let volumeBeforeMute = 70;
+    let synthMaster = null;
+
+    function applyPreviewVolume() {
+      if (currentAudio) {
+        currentAudio.volume = previewVolume / 100;
+        currentAudio.muted = previewVolume === 0; // iPhone 不支援調整 volume，但支援靜音
+      }
+      if (synthMaster) synthMaster.gain.value = previewVolume / 100;
+      document.getElementById('volumeSlider').value = previewVolume;
+      document.getElementById('volumeLabel').textContent = previewVolume + '%';
+      document.getElementById('volumeMuteBtn').textContent =
+        previewVolume === 0 ? '🔇' : previewVolume < 50 ? '🔉' : '🔊';
+    }
+
+    function setPreviewVolume(value) {
+      const n = Math.round(Number(value));
+      previewVolume = Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 70;
+      if (previewVolume > 0) volumeBeforeMute = previewVolume;
+      safeStore.set('la_noir_volume_v1', String(previewVolume));
+      applyPreviewVolume();
+    }
+
+    function toggleMute() {
+      setPreviewVolume(previewVolume === 0 ? volumeBeforeMute : 0);
+    }
+
     function stopAllAudio() {
       if (currentAudio) {
         currentAudio.pause();
@@ -1860,6 +1999,7 @@ function doGet(e) {
       if (synthCtx) {
         try { synthCtx.close(); } catch (e) {}
         synthCtx = null;
+        synthMaster = null;
       }
       currentPlayingId = null;
       document.querySelectorAll('[data-play-btn]').forEach(btn => {
@@ -1871,6 +2011,9 @@ function doGet(e) {
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         synthCtx = new AudioCtx();
+        synthMaster = synthCtx.createGain();
+        synthMaster.connect(synthCtx.destination);
+        applyPreviewVolume();
         const chords = [
           [261.63, 329.63, 392.00, 493.88],
           [220.00, 261.63, 329.63, 392.00],
@@ -1892,7 +2035,7 @@ function doGet(e) {
             gain.gain.exponentialRampToValueAtTime(0.035, now + 0.35);
             gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.9);
             osc.connect(gain);
-            gain.connect(synthCtx.destination);
+            gain.connect(synthMaster);
             osc.start(now);
             osc.stop(now + 2.0);
           });
@@ -1923,28 +2066,146 @@ function doGet(e) {
       }
       stopAllAudio();
 
-      if (songObj.previewUrl) {
-        currentAudio = new Audio(songObj.previewUrl);
-        currentPlayingId = targetId;
-        updatePlayButtons(targetId);
-        currentAudio.onended = () => stopAllAudio();
-        currentAudio.onerror = () => {
-          currentAudio = null;
-          playAmbientFallback(targetId);
-        };
-        currentAudio.play().catch(() => {
-          currentAudio = null;
-          playAmbientFallback(targetId);
-        });
-      } else {
+      const audio = new Audio();
+      currentAudio = audio;
+      applyPreviewVolume();
+      currentPlayingId = targetId;
+      updatePlayButtons(targetId);
+
+      // 已暫停或切到別首時，忽略舊歌曲的事件，避免誤播備用音效
+      const isCurrent = () => currentAudio === audio;
+      let searching = false;
+      let searched = false;
+
+      let attempt = 0;
+
+      const playUrl = (url) => {
+        const thisAttempt = ++attempt;
+        // 只處理目前這個網址的錯誤，忽略前一個失效網址較晚到的錯誤
+        const onFail = () => { if (thisAttempt === attempt) findOrFallback(); };
+        audio.onended = () => { if (isCurrent()) stopAllAudio(); };
+        audio.onerror = onFail;
+        audio.src = url;
+        audio.play().catch(onFail);
+      };
+
+      // 沒有試聽檔或網址失效時，自動查找一次；真的找不到才播備用音效
+      const findOrFallback = async () => {
+        if (!isCurrent() || searching) return;
+        if (!searched) {
+          searching = true;
+          const found = await findPreviewUrl(songObj);
+          searching = false;
+          searched = true;
+          if (!isCurrent()) return;
+          if (found) {
+            songObj.previewUrl = found;
+            playUrl(found);
+            return;
+          }
+        }
+        currentAudio = null;
         playAmbientFallback(targetId);
+        showToast('找不到這首歌的試聽片段，改播氛圍音效');
+      };
+
+      if (songObj.previewUrl) {
+        playUrl(songObj.previewUrl);
+      } else {
+        // 在點擊當下先播一段無聲音檔，手機瀏覽器才會允許查找完成後播放
+        audio.src = SILENT_WAV;
+        audio.play().catch(() => {});
+        findOrFallback();
       }
+    }
+
+    const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+    const previewUrlCache = {};
+
+    function normalizeSongText(text, dropBrackets) {
+      let t = String(text || '').normalize('NFKC').toLowerCase();
+      if (dropBrackets) t = t.replace(/[(\[【].*?[)\]】]/g, ' ').replace(/\s[-–]\s.*$/, ' ');
+      return t.replace(/[^\p{L}\p{N}]/gu, '');
+    }
+
+    function editDistance(a, b) {
+      let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+      for (let i = 1; i <= a.length; i++) {
+        const next = [i];
+        for (let j = 1; j <= b.length; j++) {
+          next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        }
+        row = next;
+      }
+      return row[b.length];
+    }
+
+    // 把「落日飛車 Sunset Rollercoaster」拆成中文名、英文名等可比對的寫法
+    function artistVariants(artist) {
+      const cjk = /[぀-ヿ㐀-鿿가-힯]/g;
+      return String(artist || '').normalize('NFKC').split(/[,&、\/;]|\sfeat\.?\s/i).flatMap(name => [
+        normalizeSongText(name),
+        normalizeSongText((name.match(cjk) || []).join('')),
+        normalizeSongText(name.replace(cjk, ''))
+      ]).filter(v => v.length > 1);
+    }
+
+    function artistMatches(wanted, actual) {
+      const a = artistVariants(wanted);
+      const b = artistVariants(actual);
+      return a.some(x => b.some(y => {
+        const shorter = Math.min(x.length, y.length);
+        return x === y ||
+          (shorter >= 4 && (x.includes(y) || y.includes(x))) ||
+          (shorter >= 5 && editDistance(x, y) <= 1);
+      }));
+    }
+
+    function titleScore(wanted, actual) {
+      const a = normalizeSongText(wanted, true) || normalizeSongText(wanted);
+      const b = normalizeSongText(actual, true);
+      if (normalizeSongText(wanted) === normalizeSongText(actual)) return 4;
+      if (a === b) return 3;
+      if (Math.min(a.length, b.length) >= 8 && editDistance(a, b) <= 2) return 2;
+      if (Math.min(a.length, b.length) >= 6 && (a.includes(b) || b.includes(a))) return 1;
+      return 0;
+    }
+
+    // 從搜尋結果挑出歌名與歌手都相符的一首，避免播錯歌
+    function pickMatchingTrack(results, song, artist) {
+      const isBacking = t => /伴奏|karaoke|instrumental|カラオケ/i.test(t);
+      let best = null;
+      let bestScore = 0;
+      for (const r of results) {
+        if (!r.previewUrl || (isBacking(r.title) && !isBacking(song.title))) continue;
+        if (artist && !artistMatches(artist, r.artist)) continue;
+        const score = titleScore(song.title, r.title);
+        if (score > bestScore) {
+          best = r;
+          bestScore = score;
+        }
+      }
+      return best;
+    }
+
+    async function findPreviewUrl(song) {
+      const artist = ['盲盒交換獲得', '未知演出者'].includes(song.artist) ? '' : (song.artist || '');
+      const key = songKey(song.title, artist);
+      if (previewUrlCache[key] && previewUrlCache[key] !== song.previewUrl) return previewUrlCache[key];
+      for (const country of ['TW', 'US', 'JP']) {
+        const match = pickMatchingTrack(await queryItunesJsonp(`${song.title} ${artist}`.trim(), country, 50), song, artist);
+        if (match) {
+          previewUrlCache[key] = match.previewUrl;
+          return match.previewUrl;
+        }
+      }
+      return '';
     }
 
     // ==========================================
     // 7. Global Search (JSONP iTunes TW/US + Fallback)
     // ==========================================
-    function queryItunesJsonp(term, country = 'TW') {
+    function queryItunesJsonp(term, country = 'TW', limit = 16) {
       return new Promise((resolve) => {
         const cbName = 'itunes_cb_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
         const script = document.createElement('script');
@@ -1981,7 +2242,7 @@ function doGet(e) {
           resolve(items);
         };
 
-        script.src = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=${country}&media=music&entity=song&limit=16&callback=${cbName}`;
+        script.src = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&country=${country}&media=music&entity=song&limit=${limit}&callback=${cbName}`;
         script.onerror = () => {
           clearTimeout(timer);
           cleanup();
@@ -2031,10 +2292,11 @@ function doGet(e) {
         const item = searchResults[i];
         if (!item.cover) {
           const found = await queryItunesJsonp(`${item.title} ${item.artist}`, 'TW');
-          if (found.length) {
-            item.cover = found[0].cover;
-            item.thumb = found[0].thumb;
-            if (!item.previewUrl) item.previewUrl = found[0].previewUrl;
+          const match = pickMatchingTrack(found, item, item.artist);
+          if (match) {
+            item.cover = match.cover;
+            item.thumb = match.thumb;
+            if (!item.previewUrl) item.previewUrl = match.previewUrl;
             renderSearchResults();
           }
         }
@@ -2164,6 +2426,7 @@ function doGet(e) {
                   <span class="tag">${escapeHtml(song.genre || '精選')}</span>
                   ${song.source ? `<span class="tag">${escapeHtml(song.source)}</span>` : ''}
                 </div>
+                <div class="tag-row">${buildSongLinksHtml(song)}</div>
               </div>
             </div>
             <div class="card-actions">
@@ -2249,7 +2512,27 @@ function doGet(e) {
       renderPublicWall();
     }
 
+    // 最近交換成功：只用真實完成的交換紀錄，沒有紀錄時不顯示
+    function renderRecentSwaps() {
+      const box = document.getElementById('recentSwaps');
+      const recent = publicWishes
+        .filter(w => w.mode === 'swap' && w.status === 'completed' && w.completedAt && w.song?.title && w.offeredSong?.title)
+        .sort((a, b) => b.completedAt - a.completedAt)
+        .slice(0, 6);
+
+      box.hidden = !recent.length;
+      box.innerHTML = recent.length ? `
+        <h2>✨ 最近交換成功</h2>
+        <ul>${recent.map(w => `
+          <li>
+            <span class="swap-pair">《${escapeHtml(w.song.title)}》<span class="swap-arrow">⇄</span>《${escapeHtml(w.offeredSong.title)}》</span>
+            <span class="swap-time">${formatRelativeTime(w.completedAt)}</span>
+          </li>`).join('')}
+        </ul>` : '';
+    }
+
     function renderPublicWall() {
+      renderRecentSwaps();
       const grid = document.getElementById('publicWallGrid');
       const filtered = publicWishes.filter(w => {
         if (wallFilter === 'swap') return w.mode === 'swap';
@@ -2567,6 +2850,21 @@ function doGet(e) {
       openRevealModal(wish, offeredSong);
     }
 
+    // 完整歌曲連結：有 iTunes 編號時直連 Apple Music，其餘用歌名＋歌手搜尋
+    function buildSongLinksHtml(song) {
+      const artist = ['盲盒交換獲得', '未知演出者'].includes(song.artist) ? '' : (song.artist || '');
+      const query = encodeURIComponent(`${song.title || ''} ${artist}`.trim());
+      const links = [
+        ['YouTube', `https://www.youtube.com/results?search_query=${query}`],
+        ['Spotify', `https://open.spotify.com/search/${query}`]
+      ];
+      const itunesId = /^itunes_(\d+)$/.exec(String(song.id || ''));
+      if (itunesId) links.push(['Apple Music', `https://music.apple.com/tw/song/${itunesId[1]}`]);
+      return links.map(([name, url]) =>
+        `<a class="tag tag-accent song-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">🔗 ${name}</a>`
+      ).join('');
+    }
+
     function openRevealModal(wish, offeredSong = null) {
       const song = wish.song;
       const coverImg = document.getElementById('revealCoverImg');
@@ -2584,6 +2882,7 @@ function doGet(e) {
       if (wish.nickname) badges.push(`<span class="tag">👤 ${escapeHtml(wish.nickname)}</span>`);
       if (wish.location) badges.push(`<span class="tag">📍 ${escapeHtml(wish.location)}</span>`);
       document.getElementById('revealMetaBadges').innerHTML = badges.join('');
+      document.getElementById('revealSongLinks').innerHTML = buildSongLinksHtml(song);
 
       const mutualBox = document.getElementById('revealMutualBox');
       if (mutualBox) {
@@ -3101,6 +3400,7 @@ function doGet(e) {
     window.addEventListener('DOMContentLoaded', async () => {
       const savedTheme = safeStore.get('la_noir_theme_v1') || 'emerald';
       setTheme(savedTheme, true);
+      setPreviewVolume(safeStore.get('la_noir_volume_v1') ?? 70);
 
       loadLocalState();
       if (!currentGoogleUser && spaceCode) {
