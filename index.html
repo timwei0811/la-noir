@@ -2781,6 +2781,17 @@ function doGet(e) {
       activeFulfillWishId = null;
     }
 
+    // 歌名（忽略括號內的版本說明）與歌手相符，就視為同一首歌
+    function isSameSong(a, b) {
+      if (!a || !b) return false;
+      if (a.id && a.id === b.id) return true;
+      const titleA = normalizeSongText(a.title, true) || normalizeSongText(a.title);
+      const titleB = normalizeSongText(b.title, true) || normalizeSongText(b.title);
+      if (!titleA || titleA !== titleB) return false;
+      const unknown = s => !s.artist || ['盲盒交換獲得', '未知演出者'].includes(s.artist);
+      return unknown(a) || unknown(b) || artistMatches(a.artist, b.artist);
+    }
+
     async function confirmSwapExchange() {
       if (!activeFulfillWishId || !mySongs.length) return;
       const wish = publicWishes.find(w => w.id === activeFulfillWishId);
@@ -2788,6 +2799,12 @@ function doGet(e) {
 
       const offerId = document.getElementById('fulfillOfferSelect').value;
       const offeredSong = mySongs.find(s => s.id === offerId) || mySongs[0];
+
+      if (isSameSong(offeredSong, wish.song)) {
+        // 刻意不說明原因，避免提前揭曉盲盒曲目
+        showToast('這首歌無法用來交換這個盲盒，請改選另一首');
+        return;
+      }
 
       closeFulfillModal();
 
