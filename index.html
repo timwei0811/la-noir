@@ -719,9 +719,19 @@
       padding: 12px 0;
     }
 
+    #revealModal .modal-card {
+      max-width: 640px;
+      padding: 30px;
+      border-width: 2px;
+    }
+
+    #revealModal .modal-header h2 {
+      font-size: 1.5rem;
+    }
+
     .reveal-cover {
-      width: 140px;
-      height: 140px;
+      width: min(240px, 56vw);
+      height: min(240px, 56vw);
       border-radius: 16px;
       object-fit: cover;
       border: 2px solid var(--accent);
@@ -1080,7 +1090,7 @@
       </div>
       <div class="reveal-showcase">
         <img id="revealCoverImg" class="reveal-cover" src="" alt="Album Cover" />
-        <h3 id="revealSongTitle" style="font-size:1.15rem; margin-bottom:4px;"></h3>
+        <h3 id="revealSongTitle" style="font-size:1.7rem; margin-bottom:6px;"></h3>
         <p id="revealSongArtist" style="font-size:0.9rem; color:var(--text-secondary); margin-bottom:8px;"></p>
         <div id="revealMetaBadges" class="tag-row" style="justify-content:center; margin-bottom:12px;"></div>
         <div id="revealMutualBox" style="font-size:0.82rem; color:var(--text-secondary); background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:10px; padding:10px 12px; margin-bottom:12px;"></div>
@@ -1574,17 +1584,7 @@ function doGet(e) {
       if (sheetPollBusy || document.hidden || !getGasWebhookUrl()) return;
       sheetPollBusy = true;
       try {
-        const spaceBefore = spaceCode;
-        const waiting = new Set(publicWishes
-          .filter(w => w.ownerSpace === spaceCode && w.mode === 'swap' && w.status !== 'completed')
-          .map(w => w.id));
         await fetchFromGoogleSheets(true);
-        if (spaceCode === spaceBefore) {
-          const done = publicWishes.find(w => waiting.has(w.id) && w.status === 'completed');
-          if (done) {
-            showToast(`🎉 你的《${done.song.title}》已完成交換！${done.offeredSong?.title ? `獲得《${done.offeredSong.title}》` : ''}`);
-          }
-        }
       } finally {
         sheetPollBusy = false;
       }
@@ -1679,6 +1679,8 @@ function doGet(e) {
                 target.offeredSong = { title: offeredTitle };
               }
             }
+            if (target && !target.completedAt) target.completedAt = parsedTs;
+            if (target && !target.offeredSong && offeredTitle) target.offeredSong = { title: offeredTitle };
             if (target && target.ownerSpace === spaceCode && offeredTitle) {
               swapGains.push({ title: offeredTitle, ts: parsedTs });
             }
@@ -1714,6 +1716,7 @@ function doGet(e) {
           renderMySongs();
           renderSearchResults();
         }
+        notifyCompletedSwaps();
         badgeText.textContent = '☁️ Google 試算表已連線';
         return restoredCount;
       } catch (err) {
@@ -1755,13 +1758,14 @@ function doGet(e) {
           target.status = 'completed';
           target.fulfilledBy = ev.fulfilledBy || '神秘旅人';
           target.offeredSong = ev.offeredSong || null;
+          target.completedAt = Date.now();
           savePublicWishes();
           renderPublicWall();
 
           if (target.ownerSpace === spaceCode && ev.offeredSong) {
             addSongToLibrarySilent({ ...ev.offeredSong, source: '🤝 盲盒交換獲得' });
             renderMySongs();
-            showToast(`🎉 你的《${target.song.title}》已完成交換！獲得《${ev.offeredSong.title}》`);
+            notifyCompletedSwaps();
           }
         }
       } else if (ev.action === 'USER_SONG_ADD' && ev.spaceCode && ev.song) {
@@ -2566,6 +2570,7 @@ function doGet(e) {
     function openRevealModal(wish, offeredSong = null) {
       const song = wish.song;
       const coverImg = document.getElementById('revealCoverImg');
+      delete coverImg.dataset.triedThumb;
       coverImg.dataset.thumb = song.thumb || '';
       coverImg.dataset.title = song.title || 'La Noir';
       coverImg.onerror = () => handleSafeCoverError(coverImg);
@@ -2598,6 +2603,34 @@ function doGet(e) {
 
     function closeRevealModal() {
       document.getElementById('revealModal').classList.remove('open');
+      notifyCompletedSwaps(); // 若還有其他已完成的交換，接著顯示下一個
+    }
+
+    // 自己發布的盲盒被交換後，跳出大視窗（離線期間完成的，下次開啟網頁時補通知）
+    function notifyCompletedSwaps() {
+      if (document.getElementById('revealModal').classList.contains('open')) return;
+      const key = 'la_noir_swap_seen_' + spaceCode;
+      const done = publicWishes.filter(w =>
+        w.mode === 'swap' && w.status === 'completed' && w.ownerSpace === spaceCode && w.offeredSong?.title);
+
+      let seen = null;
+      try { seen = JSON.parse(safeStore.get(key) || 'null'); } catch (e) {}
+      if (!Array.isArray(seen)) {
+        // 第一次使用此功能：一天前的舊交換不再通知
+        const dayAgo = Date.now() - 86400000;
+        seen = done.filter(w => (w.completedAt || 0) < dayAgo).map(w => w.id);
+        safeStore.set(key, JSON.stringify(seen));
+      }
+
+      const wish = done.find(w => !seen.includes(w.id));
+      if (!wish) return;
+      seen.push(wish.id);
+      safeStore.set(key, JSON.stringify(seen));
+
+      const inLibrary = mySongs.find(s => s.title === wish.offeredSong.title);
+      const received = { ...wish.offeredSong, ...inLibrary };
+      if (!received.artist || received.artist === '盲盒交換獲得') received.artist = '';
+      openRevealModal({ song: received, nickname: wish.fulfilledBy || '' }, wish.song);
     }
 
     // ==========================================
