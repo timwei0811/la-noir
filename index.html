@@ -1539,7 +1539,63 @@ function doGet(e) {
       } catch (e) {}
     }
 
-    async function fetchFromGoogleSheets() {
+    // 記錄使用者刪除的歌曲，避免同步時又被試算表的舊紀錄補回來
+    function songKey(title, artist) {
+      return String(title || '').trim() + '|' + String(artist || '').trim();
+    }
+
+    function getRemovedSongs() {
+      try {
+        return JSON.parse(safeStore.get('la_noir_removed_' + spaceCode) || '{}') || {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function markSongRemoved(song) {
+      const removed = getRemovedSongs();
+      removed[songKey(song.title, song.artist)] = Date.now();
+      safeStore.set('la_noir_removed_' + spaceCode, JSON.stringify(removed));
+    }
+
+    function syncSnapshot() {
+      return JSON.stringify([
+        spaceCode,
+        mySongs.map(s => s.id),
+        publicWishes.map(w => [w.id, w.status, w.offeredSong?.title || ''])
+      ]);
+    }
+
+    // 定時從試算表更新（即時頻道 ntfy 可能拒絕發送，不能只靠它）
+    const SHEET_POLL_MS = 20000;
+    let sheetPollBusy = false;
+
+    async function pollGoogleSheets() {
+      if (sheetPollBusy || document.hidden || !getGasWebhookUrl()) return;
+      sheetPollBusy = true;
+      try {
+        const spaceBefore = spaceCode;
+        const waiting = new Set(publicWishes
+          .filter(w => w.ownerSpace === spaceCode && w.mode === 'swap' && w.status !== 'completed')
+          .map(w => w.id));
+        await fetchFromGoogleSheets(true);
+        if (spaceCode === spaceBefore) {
+          const done = publicWishes.find(w => waiting.has(w.id) && w.status === 'completed');
+          if (done) {
+            showToast(`🎉 你的《${done.song.title}》已完成交換！${done.offeredSong?.title ? `獲得《${done.offeredSong.title}》` : ''}`);
+          }
+        }
+      } finally {
+        sheetPollBusy = false;
+      }
+    }
+
+    function startSheetPolling() {
+      setInterval(pollGoogleSheets, SHEET_POLL_MS);
+      document.addEventListener('visibilitychange', pollGoogleSheets);
+    }
+
+    async function fetchFromGoogleSheets(onlyRenderChanges = false) {
       const webhookUrl = getGasWebhookUrl();
       if (!webhookUrl) return 0;
       const badgeText = document.getElementById('cloudStatusText');
@@ -1550,6 +1606,10 @@ function doGet(e) {
         const json = await res.json();
         const records = Array.isArray(json.records) ? json.records : [];
         let restoredCount = 0;
+        const before = syncSnapshot();
+        const removedSongs = getRemovedSongs();
+        const isRemoved = (t, a, ts) => ts <= (removedSongs[songKey(t, a)] || 0) + 10000;
+        const swapGains = [];
 
         for (const r of records) {
           const act = String(r['動作類型'] || '').trim();
@@ -1579,10 +1639,10 @@ function doGet(e) {
             if (!allUsersSongsMap[sc].some(s => s.title === songObj.title && s.artist === songObj.artist)) {
               allUsersSongsMap[sc].unshift(songObj);
             }
-            if (sc === spaceCode) {
-              const before = mySongs.length;
+            if (sc === spaceCode && !isRemoved(songObj.title, songObj.artist, parsedTs)) {
+              const countBefore = mySongs.length;
               addSongToLibrarySilent(songObj);
-              if (mySongs.length > before) restoredCount++;
+              if (mySongs.length > countBefore) restoredCount++;
             }
           } else if (act === '發布交換' || act === '純分享') {
             const wId = wishId || ('w_gs_' + title + '_' + artist + '_' + sc);
@@ -1620,22 +1680,40 @@ function doGet(e) {
               }
             }
             if (target && target.ownerSpace === spaceCode && offeredTitle) {
-              addSongToLibrarySilent({
-                id: 'swap_gs_' + offeredTitle,
-                title: offeredTitle,
-                artist: '盲盒交換獲得',
-                genre: '精選',
-                source: '🤝 盲盒交換獲得'
-              });
+              swapGains.push({ title: offeredTitle, ts: parsedTs });
             }
           }
         }
 
+        // 清掉舊版產生的重複曲目（同名且已有正確歌手資料）
+        const deduped = mySongs.filter(s => !(String(s.id).startsWith('swap_gs_') &&
+          mySongs.some(o => o !== s && o.title === s.title && !String(o.id).startsWith('swap_gs_'))));
+        if (deduped.length !== mySongs.length) {
+          mySongs = deduped;
+          saveMySongs();
+        }
+
+        // 只有在試算表缺少該曲的收藏紀錄時，才用曲名補上交換獲得的歌
+        const ownRecords = allUsersSongsMap[spaceCode] || [];
+        for (const g of swapGains) {
+          if (mySongs.some(s => s.title === g.title) || ownRecords.some(s => s.title === g.title)) continue;
+          if (isRemoved(g.title, '盲盒交換獲得', g.ts)) continue;
+          addSongToLibrarySilent({
+            id: 'swap_gs_' + g.title,
+            title: g.title,
+            artist: '盲盒交換獲得',
+            genre: '精選',
+            source: '🤝 盲盒交換獲得'
+          });
+        }
+
         publicWishes.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
         savePublicWishes();
-        renderPublicWall();
-        renderMySongs();
-        renderSearchResults();
+        if (!onlyRenderChanges || syncSnapshot() !== before) {
+          renderPublicWall();
+          renderMySongs();
+          renderSearchResults();
+        }
         badgeText.textContent = '☁️ Google 試算表已連線';
         return restoredCount;
       } catch (err) {
@@ -1692,7 +1770,7 @@ function doGet(e) {
         if (!allUsersSongsMap[sc].some(s => s.id === ev.song.id || (s.title === ev.song.title && s.artist === ev.song.artist))) {
           allUsersSongsMap[sc].unshift(ev.song);
         }
-        if (sc === spaceCode) {
+        if (sc === spaceCode && !getRemovedSongs()[songKey(ev.song.title, ev.song.artist)]) {
           addSongToLibrarySilent(ev.song);
           renderMySongs();
           renderSearchResults();
@@ -2104,6 +2182,8 @@ function doGet(e) {
     }
 
     function removeMySong(id) {
+      const target = mySongs.find(s => s.id === id);
+      if (target) markSongRemoved(target);
       mySongs = mySongs.filter(s => s.id !== id);
       saveMySongs();
       renderMySongs();
@@ -2433,8 +2513,8 @@ function doGet(e) {
       addSongToLibrarySilent(receivedEntry);
       renderMySongs();
 
-      // 2. Broadcast mutual swap event (delivers offeredSong to original poster)
-      await publishCloudEvent({
+      // 2. Broadcast mutual swap event (best effort; the sheet below is the reliable path)
+      publishCloudEvent({
         action: 'SWAP_FULFILLED',
         senderSpace: spaceCode,
         wishId: wish.id,
@@ -3002,6 +3082,7 @@ function doGet(e) {
 
       // Auto-load permanent history from Google Sheets if configured
       await fetchFromGoogleSheets();
+      startSheetPolling();
 
       // Connect real-time event stream
       connectGlobalSSE();
