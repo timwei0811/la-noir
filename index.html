@@ -1374,16 +1374,13 @@ function doGet(e) {
     let synthCtx = null;
     let synthTimer = null;
 
-    function computeGoogleSpaceCode(email, sub) {
-      const prefix = String(email || 'USER').split('@')[0].toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'USER';
-      let hash = 0;
-      const raw = String(sub || email || '');
-      for (let i = 0; i < raw.length; i++) {
-        hash = ((hash << 5) - hash) + raw.charCodeAt(i);
-        hash |= 0;
-      }
-      const suffix = Math.abs(hash).toString(36).toUpperCase().padStart(4, '0').slice(0, 4);
-      return `G-${prefix}-${suffix}`;
+    // 空間代碼會公開傳送，因此只用 Google 帳號 ID 的雜湊值，不含信箱或姓名。
+    // 注意：使用者開始登入後請勿修改此演算法，否則舊歌單會對不上。
+    async function computeGoogleSpaceCode(sub) {
+      const bytes = new TextEncoder().encode('la-noir:' + sub);
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      const hex = Array.from(digest.slice(0, 8), b => b.toString(16).padStart(2, '0')).join('');
+      return 'G-' + hex.toUpperCase();
     }
 
     function decodeJwtPayload(token) {
@@ -2794,13 +2791,13 @@ function doGet(e) {
     async function handleGoogleCredentialResponse(response) {
       if (!response || !response.credential) return;
       const payload = decodeJwtPayload(response.credential);
-      if (!payload || !payload.email) {
+      if (!payload || !payload.email || !payload.sub) {
         showToast('Google 登入驗證失敗，請再試一次');
         return;
       }
 
       const previousGuestSongs = [...mySongs];
-      const gSpace = computeGoogleSpaceCode(payload.email, payload.sub);
+      const gSpace = await computeGoogleSpaceCode(payload.sub);
 
       currentGoogleUser = {
         sub: payload.sub || '',
